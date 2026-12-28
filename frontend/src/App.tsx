@@ -49,6 +49,7 @@ export function App() {
 
   const [sqlPresetQuery, setSqlPresetQuery] = useState<string | undefined>(undefined);
   const [importTargetTable, setImportTargetTable] = useState<string | undefined>(undefined);
+  const [importTargetRevision, setImportTargetRevision] = useState(0);
   const [triageVerdictFilter, setTriageVerdictFilter] = useState<string>('ALL');
 
   const [updateInfo, setUpdateInfo] = useState<DesktopUpdateCheckDto | null>(null);
@@ -291,6 +292,7 @@ export function App() {
             }}
             onImportTable={(tableName) => {
               setImportTargetTable(tableName);
+              setImportTargetRevision((revision) => revision + 1);
               setActiveView('import');
             }}
             onFilterVerdict={(verdict) => {
@@ -347,6 +349,7 @@ export function App() {
                 <ImportMapperTab
                   onRefresh={refreshAll}
                   initialTable={importTargetTable}
+                  initialTableRevision={importTargetRevision}
                   tableRowCounts={summary?.telemetry?.table_row_counts}
                 />
               )}
@@ -377,6 +380,7 @@ export function App() {
         }}
         onImportTable={(tableName) => {
           setImportTargetTable(tableName);
+          setImportTargetRevision((revision) => revision + 1);
           setActiveView('import');
         }}
         onLoadDemo={requestLoadDemo}

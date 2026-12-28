@@ -8,10 +8,11 @@ const UNMAPPED = '__UNMAPPED__';
 interface ImportMapperTabProps {
   onRefresh: () => Promise<void>;
   initialTable?: string;
+  initialTableRevision: number;
   tableRowCounts?: Record<string, number>;
 }
 
-export function ImportMapperTab({ onRefresh, initialTable, tableRowCounts }: ImportMapperTabProps) {
+export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision, tableRowCounts }: ImportMapperTabProps) {
   const [tables, setTables] = useState<TableSchemaMeta[]>([]);
   const [selectedTable, setSelectedTable] = useState(initialTable || 'PURCHASE_ORDER_LINES');
   const [file, setFile] = useState<File | null>(null);
@@ -45,7 +46,7 @@ export function ImportMapperTab({ onRefresh, initialTable, tableRowCounts }: Imp
       setSelectedSheet('');
       if (file) void runPreview(file, initialTable);
     }
-  }, [initialTable]);
+  }, [initialTable, initialTableRevision]);
 
   const runPreview = async (
     targetFile: File,
@@ -292,6 +293,7 @@ export function ImportMapperTab({ onRefresh, initialTable, tableRowCounts }: Imp
                   accept=".csv,.xlsx,.xlsm,.pdf"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.target.value = '';
                     if (!f) return;
                     setFile(f);
                     setSelectedSheet('');
@@ -370,6 +372,7 @@ export function ImportMapperTab({ onRefresh, initialTable, tableRowCounts }: Imp
                     accept=".json"
                     onChange={async (e) => {
                       const jf = e.target.files?.[0];
+                      e.target.value = '';
                       if (!jf) return;
                       const txt = await jf.text();
                       setProfileJson(txt);
@@ -454,6 +457,7 @@ export function ImportMapperTab({ onRefresh, initialTable, tableRowCounts }: Imp
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.target.value = '';
                     if (!f) return;
                     setFile(f);
                     setSelectedSheet('');
