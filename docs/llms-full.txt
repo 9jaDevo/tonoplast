@@ -15,6 +15,7 @@
 - Docker Compose: `docker compose up -d` (UI on `:8000/`, API & Swagger on `:8000/docs`)
 - Container Image: `docker pull ghcr.io/tonoplast-labs/tonoplast:latest`
 - Python Unified Entrypoint: `pip install -e ".[dev]" && python scripts/entrypoint.py`
+- Optional PDF import: `pip install "tonoplast[pdf]"` (or `pip install -e ".[dev,pdf]"` from a checkout)
 - Standalone Server: `python -m uvicorn tonoplast.api.server:app --reload`
 - Tests: `pytest -v`
 - Docs strict build: `mkdocs build --strict`
@@ -30,11 +31,17 @@
 - `TONOPLAST_FREIGHT_BASE` (`0.0`), `TONOPLAST_FREIGHT_MAX` (`0.0`), `TONOPLAST_FREIGHT_PER_KG` (`0.0`)
 - `TONOPLAST_API_KEY`: Optional Bearer / `X-API-Key` enforcement on `/api/v1/*`
 - `TONOPLAST_MAX_UPLOAD_MB` (`25`), `TONOPLAST_CORS_ORIGINS`
+- `TONOPLAST_RATE_LIMIT_PER_MIN` (`0` = off): sliding 60-second window per client IP on `/api/v1/*`, before API-key checking. Over-limit calls return HTTP `429` with `Retry-After`; enforce limits at the proxy when behind a reverse proxy or running multiple workers.
+- `TONOPLAST_PII_COLUMNS`: comma-separated canonical columns (e.g. `vehicle_lorry_no,carrier_name`). `TONOPLAST_PII_SALT`: required secret salt when columns are configured. Values are replaced with deterministic keyed HMAC-SHA256 tokens (`PII-<16 hex>`) before ingestion writes CSV or DuckDB; blank and already-tokenized values are unchanged. This is selective pseudonymization, not a guarantee that all sensitive fields are removed.
+- `TONOPLAST_WEBHOOK_URL`: optional raw JSON notification sink (with tenant/plant IDs); `TONOPLAST_SLACK_WEBHOOK_URL`: optional Slack/Teams `{"text": ...}` sink. Both receive override approvals and critical-shortage alerts if configured; a failing sink is logged without blocking the caller.
 - `TONOPLAST_API_PORT` (`8000`), `DATA_OUTPUT_DIR` (`data/raw`)
 
 ---
 
 ## 2. Ingestion Pipeline & Canonical Tables (`src/tonoplast/ingestion/loader.py`)
+
+`load_tabular_file()` accepts CSV, Excel (`.xlsx` / `.xlsm`), and text PDFs with the optional `tonoplast[pdf]` extra. Legacy BIFF `.xls` is explicitly rejected; re-save as `.xlsx` or `.csv`.
+PDF parsing extracts tables via pdfplumber, treats the first row as headers, copies cells as strings without inferring values, drops repeated headers, and records 1-based page numbers in `df.attrs["source_pages"]`. Scanned/image-only PDFs need OCR before import; PDFs without extractable tables return a clear error.
 
 9 uploadable tables in `TEMPLATE_TABLE_ORDER`:
 
@@ -73,7 +80,7 @@
 - **`normalize_uom_quantity(raw_qty, raw_uom, target_uom, pack_size_ea=1.0, unit_weight_kg=1.0)`**:
   - Supports delimited and delimiterless pack strings (`BOX_100`, `CASE_24`, `CASE-24`, `CASE/24`, `CASE 24`, `CS100`, `PKT_12`, `CTN_50`, `PALLETS48`, `PKS50`) to `EA` synonyms and `KG`/`KGS`.
   - Supports bare packs (`BOX`, `BAG`, `CRATE`, `PACK`, `PK`, `PALLET`, `CASE`, `CTN`, `PKT`) scaling by `pack_size_ea` (`> 1.0`, else `100.0` fallback).
-  - Supports `DZN` (12), `GROSS` (144), `PAIR` (2), `TH` (1000), weight/piece conversions (`MT` <-> `KG` <-> `EA`, `LB`, `G`), volume (`LTR` <-> `ML`), and length (`MTR` <-> `MM`).
+  - Supports `DZN` (12), `GROSS` (144), `PAIR` (2), `TH` (1000), weight/piece conversions (`MT` <-> `KG` <-> `EA`, `LB`, `G`), volume (`LTR` <-> `ML`, US `GAL` / `QT` <-> `LTR`), and length (`MTR` <-> `MM`, `FT` / `YD` <-> `MTR`).
 - **`resolve_supplier_sku(raw_sku, po_part_num=None, catalog_part_num=None, catalog_map=None)`**:
   - Pipeline: `EXACT_MATCH` (1.00) -> `REVISION_MISMATCH_SUSPECTED` (0.70) -> `NUMERIC_TRANSPOSITION_SUSPECTED` (0.65) -> `HYPHEN_NORMALIZED` (0.98) -> `VENDOR_PREFIX_STRIPPED` (0.96) -> `VENDOR_CATALOG_ALIAS` (0.95) -> `PO_TOKEN_SIMILARITY` (0.89) -> guarded `JARO_WINKLER_FUZZY` (>= 0.93) / `FUZZY_MATCH_REVIEW_BAND` (0.85–0.93) with adaptive n-gram pre-filtering and dimension-conflict checks -> `PO_LINEAGE_FALLBACK` (0.82) -> `UNRESOLVED` (0.00).
 - **`parse_asn_date(raw_date_str, supplier_date_fmt="YYYY-MM-DD")`**:
@@ -102,11 +109,12 @@
 - `GET /api/v1/ap-discrepancies?verdict=&flagged_only=false&limit=100`
 - `POST /api/v1/simulate`
 - `POST /api/v1/harmonize/check`
-- `POST /api/v1/ingest/{table_name}`
+- `POST /api/v1/ingest/{table_name}`: multipart CSV/XLSX/XLSM or text PDF (extra required); legacy `.xls`, missing PDF extra, or no extractable tables return HTTP `400`.
 - `GET /api/v1/templates?include_examples=false`
 - `GET /api/v1/templates/{table_name}?format=csv&include_example=false`
 - `GET /api/v1/export/reconciliation`
 - `POST /api/v1/overrides`, `DELETE /api/v1/overrides/{asn_line_id}`, `POST /api/v1/overrides/reset`, `GET /api/v1/audit`
+- `POST /api/v1/alerts/shortages?horizon_hours=48`: dispatches `CRITICAL_SHORTAGE` for BOM lines with positive net deficit and hours to starvation below the horizon (defaults to `TONOPLAST_PLANNING_HORIZON_HOURS`). In-memory deduplication by schedule/component suppresses repeat alerts until recovery; the response contains `alerts_sent`, `sinks`, and `alerts`, not guaranteed delivery receipts.
 - `POST /api/v1/workspace/load-demo`, `POST /api/v1/workspace/clear`
 
 ---

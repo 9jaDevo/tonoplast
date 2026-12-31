@@ -6,8 +6,8 @@ Tonoplast Community (MIT License) embeds DuckDB columnar SQL, Python harmonizati
 
 ## Core Capabilities
 
-- **CSV / Excel Ingestion (`src/tonoplast/ingestion/loader.py`)**: Auto-maps messy column headers across 9 operational tables (`ITEM_MASTER`, `SUPPLIER_MASTER`, `SUPPLIER_CATALOG_CROSS_REF`, `BILL_OF_MATERIALS`, `WAREHOUSE_INVENTORY_LEDGER`, `PURCHASE_ORDER_LINES`, `PRODUCTION_SCHEDULES`, `ASN_LINES_RAW`, `SUPPLIER_INVOICES`) and exports blank CSV/XLSX starter templates.
-- **Deterministic SKU, UOM & Date Harmonization (`src/tonoplast/engine/harmonizer.py`)**: Normalizes bulk packagings (`BOX_100`, `PK_50`, `CRATE_40`, `BAG_250`, `DZN`, `GROSS`, `PAIR`, `MT` <-> `KG` <-> `EA`), matches SKUs via exact, catalog cross-reference, hyphen-stripped, and guarded Jaro-Winkler (`>= 0.85`), and parses mixed dates (`DD/MM/YYYY`, `MM/DD/YYYY`, `YYYYMMDD`, Excel serials, Unix epochs).
+- **CSV / Excel / PDF Ingestion (`src/tonoplast/ingestion/loader.py`)**: Auto-maps messy column headers across 9 operational tables (`ITEM_MASTER`, `SUPPLIER_MASTER`, `SUPPLIER_CATALOG_CROSS_REF`, `BILL_OF_MATERIALS`, `WAREHOUSE_INVENTORY_LEDGER`, `PURCHASE_ORDER_LINES`, `PRODUCTION_SCHEDULES`, `ASN_LINES_RAW`, `SUPPLIER_INVOICES`) and exports blank CSV/XLSX starter templates. Supports text-based PDF tables with the optional `tonoplast[pdf]` extra; scanned/image-only PDFs need OCR first. Legacy `.xls` files must be re-saved as `.xlsx` or `.csv`.
+- **Deterministic SKU, UOM & Date Harmonization (`src/tonoplast/engine/harmonizer.py`)**: Normalizes bulk packagings (`BOX_100`, `PK_50`, `CRATE_40`, `BAG_250`, `DZN`, `GROSS`, `PAIR`, `MT` <-> `KG` <-> `EA`), converts US gallons/quarts (`GAL` / `QT` <-> `LTR`) and feet/yards (`FT` / `YD` <-> `MTR`), matches SKUs via exact, catalog cross-reference, hyphen-stripped, and guarded Jaro-Winkler (`>= 0.85`), and parses mixed dates (`DD/MM/YYYY`, `MM/DD/YYYY`, `YYYYMMDD`, Excel serials, Unix epochs).
 - **Analytical SQL Views (`src/tonoplast/engine/views.sql`)**:
   - `vw_inventory_true_atp`: Computes `ATP = max(0, Q_wms - Q_allocated - Q_hold)` and isolates phantom book stock.
   - `vw_asn_harmonized_lineage`: Deduplicates retransmissions and resolves raw ASN lines against POs and overrides.
@@ -24,16 +24,20 @@ Tonoplast Community (MIT License) embeds DuckDB columnar SQL, Python harmonizati
 - Container Registry: `docker pull ghcr.io/tonoplast-labs/tonoplast:latest`
 - Python Unified Entrypoint: `pip install -e ".[dev]" && python scripts/entrypoint.py`
 - Clean Pilot Startup (No Synthetic Demo Data): set `TONOPLAST_DEMO_MODE=false`
-- Optional API Protection & Multi-Currency: `TONOPLAST_API_KEY`, `TONOPLAST_MAX_UPLOAD_MB`, `TONOPLAST_CURRENCY_CODE` (`INR`, `USD`, `EUR`, `GBP`)
+- Optional PDF support: `pip install "tonoplast[pdf]"`
+- Optional API Protection & Multi-Currency: `TONOPLAST_API_KEY`, `TONOPLAST_MAX_UPLOAD_MB`, `TONOPLAST_CORS_ORIGINS`, `TONOPLAST_RATE_LIMIT_PER_MIN` (0 = off; sliding 60-second limit per client IP), `TONOPLAST_CURRENCY_CODE` (`INR`, `USD`, `EUR`, `GBP`)
+- Optional PII hashing before ingestion persistence: `TONOPLAST_PII_COLUMNS` (comma-separated canonical columns), `TONOPLAST_PII_SALT` (required secret salt).
+- Optional notification sinks: `TONOPLAST_WEBHOOK_URL` (JSON) and `TONOPLAST_SLACK_WEBHOOK_URL` (Slack/Teams text). Configuring a sink sends override and shortage events to that URL.
 
 ## Key REST Endpoints (`/docs`)
 
-- `GET /health`: Engine mode, schema, session state, upload cap, and discovered plugins.
+- `GET /health`: Engine mode, schema, session state, upload cap, configured rate limit, and discovered plugins.
 - `GET /api/v1/templates` / `GET /api/v1/templates/{table_name}`: Download starter CSV/XLSX upload templates.
-- `POST /api/v1/ingest/{table_name}`: Validate, auto-map, and ingest CSV/XLSX tables.
+- `POST /api/v1/ingest/{table_name}`: Validate, auto-map, and ingest CSV, XLSX/XLSM, or text PDF tables (PDF extra required).
 - `GET /api/v1/triage`, `GET /api/v1/inventory`, `GET /api/v1/starvation`, `GET /api/v1/ap-discrepancies`, `GET /api/v1/summary`: Query analytical marts.
 - `POST /api/v1/simulate`: Run additive disruption stress tests (`transit_delay_days`, `quarantine_defect_pct`, `demand_surge_multiplier`).
 - `POST /api/v1/overrides`, `DELETE /api/v1/overrides/{asn_line_id}`, `GET /api/v1/audit`: Commit/revert planner decisions on the SHA-256 audit chain.
+- `POST /api/v1/alerts/shortages?horizon_hours=48`: Dispatch critical BOM shortage events to registered sinks; repeated polling suppresses currently alerted lines.
 - `GET /api/v1/export/reconciliation`: Download the 6-sheet `.xlsx` reconciliation workbook.
 
 ## Documentation
